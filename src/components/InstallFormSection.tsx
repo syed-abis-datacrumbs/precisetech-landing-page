@@ -18,13 +18,54 @@ export function InstallFormSection({
   const [cep, setCep] = useState("");
   const [address, setAddress] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [isError, setIsError] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setFeedback(
-      `Request received for ${selectedPlan}. A PreciseTech specialist will contact you shortly or call (747) 307-3800.`
-    );
-    onShowToast(`Availability check submitted for ${selectedPlan}.`);
+    if (isSubmitting) return;
+
+    setIsSubmitting(true);
+    setFeedback("");
+    setIsError(false);
+
+    try {
+      const res = await fetch("/api/submit-lead", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          phone,
+          zip: cep,
+          plan: selectedPlan,
+          address,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        setIsError(true);
+        setFeedback(data.error || "Something went wrong. Please call (747) 307-3800.");
+        onShowToast("Failed to submit availability check. Please try again.");
+        return;
+      }
+
+      setFeedback(
+        `Request received for ${selectedPlan}. A PreciseTech specialist will contact you shortly or call (747) 307-3800.`
+      );
+      onShowToast(`Availability check submitted for ${selectedPlan}.`);
+      setName("");
+      setPhone("");
+      setCep("");
+      setAddress("");
+    } catch {
+      setIsError(true);
+      setFeedback("Network error while submitting. Please try again or call (747) 307-3800.");
+      onShowToast("Network error submitting form.");
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   return (
@@ -169,9 +210,10 @@ export function InstallFormSection({
             </span>
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-accent text-on-accent hover:bg-accent-hover px-6 py-3 font-label text-label-lg transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent cursor-pointer"
+              disabled={isSubmitting}
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-accent text-on-accent hover:bg-accent-hover px-6 py-3 font-label text-label-lg transition-colors duration-state-change ease-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <span>Check Availability</span>
+              <span>{isSubmitting ? "Submitting..." : "Check Availability"}</span>
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 arrow_forward
               </span>
@@ -179,7 +221,13 @@ export function InstallFormSection({
           </div>
 
           {feedback && (
-            <p className="rounded-[8px] bg-light-secondary-container text-light-on-secondary-container px-4 py-3 font-body text-body-sm animate-toast-enter">
+            <p
+              className={`rounded-[8px] px-4 py-3 font-body text-body-sm animate-toast-enter ${
+                isError
+                  ? "bg-red-50 text-red-700 border border-red-200"
+                  : "bg-light-secondary-container text-light-on-secondary-container"
+              }`}
+            >
               {feedback}
             </p>
           )}
