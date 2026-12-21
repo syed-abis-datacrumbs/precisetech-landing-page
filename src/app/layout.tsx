@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Instrument_Sans, Red_Hat_Mono } from "next/font/google";
 import "./globals.css";
+import { MetaPixel } from "@/components/MetaPixel";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   variable: "--font-plus-jakarta-sans",
@@ -43,6 +44,7 @@ export default function RootLayout({
         />
       </head>
       <body className="bg-light-background text-light-on-background font-body antialiased">
+        <MetaPixel />
         {children}
       </body>
     </html>

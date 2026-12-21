@@ -54,6 +54,80 @@ async function getGoogleAccessToken(
   return tokenData.access_token;
 }
 
+async function saveLeadToGoogleSheet(payload: {
+  name: string;
+  phone: string;
+  zip: string;
+  plan: string;
+  address: string;
+}) {
+  const clientEmail = process.env.GOOGLE_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.GOOGLE_PRIVATE_KEY?.trim();
+  const sheetId = process.env.GOOGLE_SHEET_ID?.trim();
+  const sheetTab = process.env.GOOGLE_SHEET_TAB?.trim() || "Sheet1";
+
+  if (!clientEmail || !privateKey || !sheetId) {
+    throw new Error(
+      "Google Sheets credentials (GOOGLE_CLIENT_EMAIL, GOOGLE_PRIVATE_KEY, GOOGLE_SHEET_ID) are not configured."
+    );
+  }
+
+  const accessToken = await getGoogleAccessToken(clientEmail, privateKey);
+  const range = encodeURIComponent(`${sheetTab}!A:G`);
+  const sheetsUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+
+  const row = [
+    new Date().toISOString(),
+    payload.name,
+    payload.phone,
+    payload.zip,
+    payload.plan,
+    payload.address,
+    "PreciseTech Landing Page",
+  ];
+
+  const appendRes = await fetch(sheetsUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ values: [row] }),
+  });
+
+  const appendData = await appendRes.json().catch(() => ({}));
+  if (!appendRes.ok) {
+    throw new Error(appendData?.error?.message || "Failed to append row to Google Sheets.");
+  }
+}
+
+async function forwardLeadToCrmWhatsApp(payload: {
+  name: string;
+  phone: string;
+  zip: string;
+  plan: string;
+  address: string;
+}) {
+  const crmBaseUrl = (process.env.CRM_API_BASE_URL || "https://crm.theprecisetech.us")
+    .trim()
+    .replace(/\/+$/, "");
+
+  const res = await fetch(`${crmBaseUrl}/api/whatsapp/landing-lead`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...payload,
+      source: "PreciseTech Landing Page",
+    }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `CRM WhatsApp API error (${res.status})`);
+  }
+  return data;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -66,62 +140,46 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const clientEmail = process.env.GOOGLE_CLIENT_EMAIL?.trim();
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY?.trim();
-    const sheetId = process.env.GOOGLE_SHEET_ID?.trim();
-    const sheetTab = process.env.GOOGLE_SHEET_TAB?.trim() || "Sheet1";
+    const payload = {
+      name: String(name).trim(),
+      phone: String(phone).trim(),
+      zip: String(zip).trim(),
+      plan: String(plan || "").trim(),
+      address: String(address || "").trim(),
+    };
 
-    if (!clientEmail || !privateKey || !sheetId) {
-      console.error("[submit-lead] Missing Google Sheets Service Account configuration.");
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            "Google Sheets credentials (GOOGLE_CLIENT_EMAIL, GOOGLE_PRIVATE_KEY, GOOGLE_SHEET_ID) are not fully configured in .env.local.",
-        },
-        { status: 500 }
-      );
+    // Run Google Sheets and CRM/WhatsApp independently so one failing never blocks the other
+    const [sheetResult, crmResult] = await Promise.allSettled([
+      saveLeadToGoogleSheet(payload),
+      forwardLeadToCrmWhatsApp(payload),
+    ]);
+
+    const sheetOk = sheetResult.status === "fulfilled";
+    const crmOk = crmResult.status === "fulfilled";
+
+    if (!sheetOk) {
+      console.error("[submit-lead] Google Sheets failed:", sheetResult.reason);
+    }
+    if (!crmOk) {
+      console.error("[submit-lead] CRM WhatsApp forward failed:", crmResult.reason);
     }
 
-    const accessToken = await getGoogleAccessToken(clientEmail, privateKey);
-
-    const range = encodeURIComponent(`${sheetTab}!A:G`);
-    const sheetsUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
-
-    const row = [
-      new Date().toISOString(),
-      String(name).trim(),
-      String(phone).trim(),
-      String(zip).trim(),
-      String(plan || "").trim(),
-      String(address || "").trim(),
-      "PreciseTech Landing Page",
-    ];
-
-    const appendRes = await fetch(sheetsUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ values: [row] }),
-    });
-
-    const appendData = await appendRes.json().catch(() => ({}));
-
-    if (!appendRes.ok) {
-      console.error("[submit-lead] Google Sheets API error:", appendRes.status, appendData);
+    if (!sheetOk && !crmOk) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            appendData?.error?.message || "Failed to append row to Google Sheets.",
+          error: "Unable to save lead right now. Please try again or call (747) 307-3800.",
         },
         { status: 502 }
       );
     }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({
+      success: true,
+      sheetSaved: sheetOk,
+      crmForwarded: crmOk,
+      whatsappMetaSent: crmOk ? Boolean(crmResult.value?.metaSent) : false,
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unexpected server error";
     console.error("[submit-lead] Error:", message);

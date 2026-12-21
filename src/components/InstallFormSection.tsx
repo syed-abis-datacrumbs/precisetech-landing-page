@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, FormEvent } from "react";
+import { trackMetaLead } from "@/components/MetaPixel";
 
 interface InstallFormSectionProps {
   selectedPlan: string;
@@ -54,6 +55,7 @@ export function InstallFormSection({
       setFeedback(
         `Request received for ${selectedPlan}. A PreciseTech specialist will contact you shortly or call (747) 307-3800.`
       );
+      trackMetaLead(selectedPlan);
       onShowToast(`Availability check submitted for ${selectedPlan}.`);
       setName("");
       setPhone("");
